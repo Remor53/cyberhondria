@@ -1,0 +1,331 @@
+---
+title: "R Notebook"
+output:
+  html_document:
+    df_print: paged
+---
+```{r}
+library(ggplot2)
+library(psych)
+library(Hmisc)
+library(reshape2)
+library(grid)
+library(corrplot)
+library(mediation)
+library(lavaan)
+library(semMediation)
+library(semptools)
+library(semPlot)
+library(dplyr)
+library(rstatix)
+library(mice)
+```
+
+Обработка данных
+```{r}
+data <- read.csv('Новая форма.csv')
+data <- data[,-1]
+names(data)[1] <- 'gender'
+names(data)[2] <- 'age'
+names(data)[3] <- 'education'
+names(data)[4] <- 'proffession_related_to_medicine'
+data$age <- gsub(pattern = "\\D", "", data$age)
+data$age[data$age == '1961'] <- '61'
+data[data == 'Совсем не про меня'] <- '1'
+data[data == 'Лишь от части верно про меня'] <- '2'
+data[data == 'Лишь отчасти верно про меня'] <- '2'
+data[data == 'Лишь отчасти про меня'] <- '2'
+data[data == 'Немного верно про меня'] <- '3'
+data[data == 'Верно про меня'] <- '4'
+data[data == 'Очень верно про меня'] <- '5'
+data[data == 'Совсем не согласен'] <- '1'
+data[data == 'Скорее не согласен'] <- '2'
+data[data == 'Затрудняюсь ответить'] <- '3'
+data[data == 'Скорее согласен'] <- '4'
+data[data == 'Полностью согласен'] <- '5'
+data[data == 'Совсем не доверяю'] <- '1'
+data[data == 'Скорее не доверяю'] <- '2'
+data[data == 'Скорее доверяю'] <- '4'
+data[data == 'Полностью доверяю'] <- '2'
+data[data == 'Отрицательное'] <- '1'
+data[data == 'Скорее отрицательное'] <- '2'
+data[data == 'Скорее положительное'] <- '3'
+data[data == 'Положительное'] <- '4'
+data[data == 'Отрицательное'] <- '1'
+data[data == 'Совсем не религиозным'] <- '1'
+data[data == 'Не очень религиозным'] <- '2'
+data[data == 'Довольно религиозным'] <- '3'
+data[data == 'Свожу концы с концами'] <- '1'
+data[data == 'Низкий'] <- '2'
+data[data == 'Средний'] <- '3'
+data[data == 'Высокий'] <- '4'
+data[data == 'Очень высокий'] <- '5'
+data$proffession_related_to_medicine <- c(FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, TRUE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, FALSE, FALSE, FALSE, FALSE)
+data[, c(2, 5:100)] <- lapply(data[, c(2, 5:100)], as.numeric)
+data[, c(1, 3, 4)] <- lapply(data[, c(1, 3, 4)], as.factor)
+
+for (i in c(1:length(data[,1]))){
+  data$social_media_addiction[i] <- sum(data[i, c(5:14)])
+  data$compulsion[i] <- sum(data[i, c(64, 65, 68)])
+  data$excessiveness[i] <- sum(data[i, c(62, 63, 74)])
+  data$distress[i] <- sum(data[i, c(70, 67, 75)])
+  data$mistrust[i] <- sum(data[i, c(66, 73, 76)])
+  data$reasurance[i] <- sum(data[i, c(69, 71, 72)])
+  data$cyberchondria[i] <- sum(c(data$compulsion[i], data$excessiveness[i], data$distress[i], data$mistrust[i] *(-1) + 18, data$reasurance[i]))
+}
+```
+Описательные статистики
+```{r}
+ggplot(data, aes(x=cyberchondria)) + geom_density() + xlab("Киберхондрия") + ylab('Плотность распределения')
+```
+```{r}
+data %>%
+  summarise(across(
+    .cols = where(is.numeric), 
+    .fns = list(Mean = mean, SD = sd, Max = max, Min = min), na.rm = TRUE, 
+    .names = "{col}_{fn}"
+    ))
+```
+
+Факторный анализ по инфодемии
+```{r}
+cortest.bartlett(data[,28:61])
+```
+```{r}
+KMO(data[,28:61])
+```
+```{r}
+png(height=600, width=900, pointsize=15, file="overlap5.png")
+fa.parallel(data[,28:61],
+            fm = 'ml', # метод факторизации
+            fa = 'fa', # факторный анализ
+            n.iter = 50)
+```
+```{r}
+f4_infodemic <- fa (data[,28:61],
+          nfactors = 4,
+          rotate = "varimax",
+          fm = 'ml') 
+summary(f4_infodemic)
+```
+```{r}
+loadings1 <- data.frame(matrix(as.numeric(f4_infodemic$loadings), attributes(f4_infodemic$loadings)$dim, dimnames=attributes(f4_infodemic$loadings)$dimnames))
+names(loadings1) <- c("Вера в теории заговора", "Недоверие к гос. структурам",
+                     "Недоверие к другим людям", "Страх эпидемии")
+loadings1$Вопросы <- as.character(c(1:34))
+Ord <- c(34:1)
+loadings1$Вопросы <- reorder(loadings1$Вопросы, Ord) 
+loadings1.m <- melt(loadings1, id="Вопросы", 
+                   measure=c("Вера в теории заговора", "Недоверие к гос. структурам",
+                     "Недоверие к другим людям", "Страх эпидемии"), variable.name="Factor", value.name="Loading")
+ggplot(loadings1.m, aes(Вопросы, abs(Loading), fill=Loading)) + 
+  facet_wrap(~ Factor, nrow=1) + #place the factors in separate facets
+  geom_bar(stat="identity") + #make the bars
+  coord_flip() + #flip the axes so the test names can be horizontal  
+  #define the fill color gradient: blue=positive, red=negative
+  scale_fill_gradient2(name = "Loading", 
+                       high = "blue", mid = "white", low = "red", 
+                       midpoint=0, guide=F) +
+  ylab("Сила нагрузки") + #improve y-axis label
+  theme_bw(base_size=10) #use a black-and0white theme with set font size
+```
+Факторный анализ по опроснику "Гражданин"
+```{r}
+cortest.bartlett(data[,77:100])
+```
+```{r}
+KMO(data[,77:100])
+```
+```{r}
+png(height=600, width=900, pointsize=15, file="overlap6.png")
+fa.parallel(data[,77:100],
+            fm = 'ml', # метод факторизации
+            fa = 'fa', # факторный анализ
+            n.iter = 50)
+```
+```{r}
+f4_citizen <- fa (data[, 77:100],
+          nfactors = 4,
+          rotate = "varimax",
+          fm = 'ml') 
+summary(f4_citizen)
+```
+```{r}
+loadings2 <- data.frame(matrix(as.numeric(f4_citizen$loadings), attributes(f4_citizen$loadings)$dim, dimnames=attributes(f4_citizen$loadings)$dimnames))
+names(loadings2) <- c("Вера в лучшее будущее", "Недоверие к власти",
+                     "Нежелание жить в РФ", "Другие проблемы")
+loadings2$Вопросы <- as.character(c(1:24))
+Ord <- c(24:1)
+loadings2$Вопросы <- reorder(loadings2$Вопросы, Ord) 
+loadings2.m <- melt(loadings2, id="Вопросы", 
+                   measure=c("Вера в лучшее будущее", "Недоверие к власти",
+                     "Нежелание жить в РФ", "Другие проблемы"), variable.name="Factor", value.name="Loading")
+ggplot(loadings2.m, aes(Вопросы, abs(Loading), fill=Loading)) + 
+  facet_wrap(~ Factor, nrow=1) + #place the factors in separate facets
+  geom_bar(stat="identity") + #make the bars
+  coord_flip() + #flip the axes so the test names can be horizontal  
+  #define the fill color gradient: blue=positive, red=negative
+  scale_fill_gradient2(name = "Loading", 
+                       high = "blue", mid = "white", low = "red", 
+                       midpoint=0, guide=F) +
+  ylab("Сила нагрузки") + #improve y-axis label
+  theme_bw(base_size=10) #use a black-and0white theme with set font size
+```
+
+```{r}
+data[,108:111] <- as.data.frame(f4_infodemic$scores)
+names(data)[108:111] <- c("Вера в теории заговора", "Недоверие к гос. структурам",
+                     "Недоверие к другим людям", "Страх эпидемии")
+data[,112:115] <- as.data.frame(f4_citizen$scores)
+names(data)[112:115] <- c("Вера в лучшее будущее", "Недоверие к власти",
+                     "Нежелание жить в РФ", "Другие проблемы")
+```
+Проверка нормальности
+```{r}
+ks.test(data$cyberchondria, 'pnorm')
+```
+
+Корреляционный анализ
+```{r}
+data2 <- subset(data, select = c('cyberchondria', 'social_media_addiction', 
+                                 'age',
+                                 'Каково.в.целом.Ваше.собственное.отношение.к.требованиям.самоизоляции.',
+                                 'Насколько.религиозным.ой.Вы.себя.считаете.',
+                                 'Оцените..пожалуйста..уровень.Вашего.дохода',
+                                 "Вера в теории заговора",
+                                 "Недоверие к гос. структурам",
+                                 "Недоверие к другим людям", "Страх эпидемии",
+                                 "Вера в лучшее будущее",
+                                 "Недоверие к власти",
+                                 "Нежелание жить в РФ", "Другие проблемы"))
+names(data2)[1:6] <- c('Киберхондрия', 'Зависимость от соц. сетей', 'Возраст', 'Отношение к самоизоляции', "Религиозность",
+                       "Оценка доходов")
+res <- cor(data2, method = 'spearman', use = "complete.obs")
+testRes <- rcorr(as.matrix(data2), type = 'spearman')
+testRes$P[is.na(testRes$P)] <- 0
+png(height=800, width=1000, pointsize=15, file="overlap2.png")
+corrplot(res, p.mat = testRes$P, tl.col = "black", addCoef.col = 'black', sig.level = 0.05)
+```
+Диаграммы рассеивания
+```{r}
+multiplot <- function(..., plotlist=NULL, file, cols=1, layout=NULL) {
+  library(grid)
+
+  # Make a list from the ... arguments and plotlist
+  plots <- c(list(...), plotlist)
+
+  numPlots = length(plots)
+
+  # If layout is NULL, then use 'cols' to determine layout
+  if (is.null(layout)) {
+    # Make the panel
+    # ncol: Number of columns of plots
+    # nrow: Number of rows needed, calculated from # of cols
+    layout <- matrix(seq(1, cols * ceiling(numPlots/cols)),
+                    ncol = cols, nrow = ceiling(numPlots/cols))
+  }
+
+ if (numPlots==1) {
+    print(plots[[1]])
+
+  } else {
+    # Set up the page
+    grid.newpage()
+    pushViewport(viewport(layout = grid.layout(nrow(layout), ncol(layout))))
+
+    # Make each plot, in the correct location
+    for (i in 1:numPlots) {
+      # Get the i,j matrix positions of the regions that contain this subplot
+      matchidx <- as.data.frame(which(layout == i, arr.ind = TRUE))
+
+      print(plots[[i]], vp = viewport(layout.pos.row = matchidx$row,
+                                      layout.pos.col = matchidx$col))
+    }
+  }
+}
+png(height=1000, width=500, pointsize=15, file="overlap7.png")
+p1 <- ggplot(data, aes(x=cyberchondria, y=`Нежелание жить в РФ`)) +
+    geom_point(shape=1) + 
+    geom_smooth(method=lm)  +
+  xlab(NULL)
+p2 <- ggplot(data, aes(x=cyberchondria, y=age)) +
+    geom_point(shape=1) + 
+    geom_smooth(method=lm)  +
+  xlab('Киберхондрия') + ylab('Возраст')
+p3 <- ggplot(data, aes(x=cyberchondria, y=social_media_addiction)) +
+    geom_point(shape=1) + 
+    geom_smooth(method=lm)  +
+  xlab(NULL) + ylab('Зависимость от соц. сетей')
+multiplot(p1, p3, p2)
+```
+```{r}
+data3 <- subset(data, select = c('compulsion', 'excessiveness', 'distress', 'mistrust', 'reasurance', 'social_media_addiction', 'age',
+                                 "Нежелание жить в РФ", "Другие проблемы"))
+names(data3)[1:7] <- c('Навязчивость', 'Чрезмерность', 'Дистресс', 'Доверие врачам', 'Перестраховка', 'Зависимость от соц. сетей', 'Возраст')
+res <- cor(data3, method = 'spearman')
+testRes <- rcorr(as.matrix(data3), type = 'spearman')
+testRes$P[is.na(testRes$P)] <- 0
+png(height=800, width=1000, pointsize=15, file="overlap3.png")
+corrplot(res, p.mat = testRes$P, tl.col = "black", addCoef.col = 'black', sig.level = 0.05)
+```
+Тест Манна-Уитни
+```{r}
+wilcox_test(data, cyberchondria ~ gender)
+mean(data$cyberchondria[data$gender == 'Женский'])
+sd(data$cyberchondria[data$gender == 'Женский'])
+mean(data$cyberchondria[data$gender == 'Мужской'])
+sd(data$cyberchondria[data$gender == 'Мужской'])
+wilcox_test(data, cyberchondria ~ proffession_related_to_medicine)
+mean(data$cyberchondria[data$proffession_related_to_medicine == 'TRUE'])
+sd(data$cyberchondria[data$proffession_related_to_medicine == 'TRUE'])
+mean(data$cyberchondria[data$proffession_related_to_medicine == 'FALSE'])
+sd(data$cyberchondria[data$proffession_related_to_medicine == 'FALSE'])
+```
+Тест Крускала-Уоллиса
+```{r}
+kruskal.test(cyberchondria ~ education, data)
+group_by(data, education) %>%
+  summarise(
+    count = n(),
+    mean = mean(cyberchondria, na.rm = TRUE),
+    sd = sd(cyberchondria, na.rm = TRUE),
+  )
+kruskal.test(cyberchondria ~ Каково.в.целом.Ваше.собственное.отношение.к.требованиям.самоизоляции., data)
+group_by(data, Каково.в.целом.Ваше.собственное.отношение.к.требованиям.самоизоляции.) %>%
+  summarise(
+    count = n(),
+    mean = mean(cyberchondria, na.rm = TRUE),
+    sd = sd(cyberchondria, na.rm = TRUE),
+  )
+kruskal.test(cyberchondria ~ Насколько.религиозным.ой.Вы.себя.считаете., data)
+group_by(data, Насколько.религиозным.ой.Вы.себя.считаете.) %>%
+  summarise(
+    count = n(),
+    mean = mean(cyberchondria, na.rm = TRUE),
+    sd = sd(cyberchondria, na.rm = TRUE),
+  )
+kruskal.test(cyberchondria ~ Оцените..пожалуйста..уровень.Вашего.дохода, data)
+group_by(data, Оцените..пожалуйста..уровень.Вашего.дохода) %>%
+  summarise(
+    count = n(),
+    mean = mean(cyberchondria, na.rm = TRUE),
+    sd = sd(cyberchondria, na.rm = TRUE),
+  )
+```
+Регрессионый анализ
+```{r}
+names(data)[114] <- 'dwtliRF'
+contrastsMediation <- '
+    cyberchondria ~ b1 * social_media_addiction + b2 * dwtliRF + c1 * age
+    social_media_addiction ~ a2 * age
+    dwtliRF ~ a1 * age
+    med := (a1*b1) + (a2*b2)
+    total := c1 + (a1*b1) + (a2*b2)
+'
+fit <- sem(model = contrastsMediation, data = data, std.lv = T, bootstrap = 500)
+summary(fit, fit=T, standardized=T, rsquare=T)
+result <- estimatesTable(fit, mediation=TRUE,ci=TRUE)
+df2Flextable(result,vanilla=TRUE)
+#png(height=1000, width=1000, pointsize=15, file="overlap4.png")
+mediationPlot(fit)
+```
